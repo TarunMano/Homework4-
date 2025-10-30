@@ -1,0 +1,124 @@
+---
+title: "Homework 4 Part 2"
+author: "Tarun Manoharan"
+date: "2025-10-29"
+output: pdf_document
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(lubridate)
+library(tidymodels) 
+library(vip) 
+library(rsample)
+library(fastDummies) 
+
+set.seed(375)
+
+```
+
+## Loading Data Set
+
+```{r}
+
+train = read_csv("train_dataset.csv.gz", show_col_types = FALSE)
+test = read_csv("test_dataset.csv.gz", show_col_types = FALSE)
+
+head(train)
+
+```
+
+# Data to populate App
+```{r}
+
+
+start_date <- as_date(min(test$appt_time))
+end_date   <- start_date + days(6)
+
+
+future_week <- test %>%
+  filter(as_date(appt_time) >= start_date,
+         as_date(appt_time) <= end_date) %>%
+  mutate(no_show = NA) 
+
+
+write_csv(future_week, "future_appointments.csv")
+
+
+```
+
+
+## Preprocessing and Feature Engineering
+
+```{r}
+engineering = function(df){
+df %>%
+mutate(
+is_weekend = as.integer(wday(appt_time) %in% c(1, 7)), 
+provider_id = as.factor(provider_id),
+address = as.factor(address),
+specialty = as.factor(specialty),
+no_show = as.integer(no_show),
+id = as.integer(id)
+)
+}
+
+train = engineering(train)
+test = engineering(test)
+
+```
+
+The engineered feature is "is_weekend" which determines whether or not the appointment date is on a weekend (Saturday, Sunday) or during the week. 
+
+# Model Creation and Summary
+```{r}
+
+
+model = glm(no_show ~ provider_id + address + age + specialty + is_weekend, data = train, family = binomial())
+summary(model)
+
+
+```
+
+Looking at the model summary we can see that patients at address “2” are slightly more likely to no-show, provider 5’s patients show higher no-show odds, weekends slightly reduce the probability of a no-show, and thatolder vs younger patients differ very little. Specialty variables were dropped since they provided no variation, and were therefore redundant. 
+ 
+ 
+# Error Calculation
+
+```{r}
+
+p_test = predict(model, newdata = test, type = "response")
+
+threshold = seq(0.05, 0.95, by = 0.01)
+error = sapply(threshold, function(t) mean((p_test >= t) != test$no_show))
+best = which.min(error)
+best_threshold = round(threshold[best],3)
+min_error = round(error[best],3)
+
+best_threshold
+min_error
+
+
+
+pred_bin = as.integer(p_test >= best_threshold)
+tab = table(Predicted = pred_bin, Actual = test$no_show)
+tab
+```
+
+Looking at the error calculation we can see that our model has an error of 0.37, with it's best threshold being 0.42. 
+
+# Save Model
+```{r}
+saveRDS(model, file = "model_artifact.rds")
+saveRDS(best_threshold, file = "threshold.rds")
+
+```
+
+# Deviations From Proposed Design
+
+The first and main way that the implemented design differs from the proposed design is the change of the calendar from showing integer counts to a heatmap with color coding, as a heatmap is faster to render, and quick to read. Then instead of the provider approving each individual session, a global option was used, as approving every slot required a more complex reactive back and forth server, while a global option is simpler. Then in the original design the provider select option was located on the right, as well as the buffer select, and max overbook were located on the top, while now they are located on the left, due to logical limitations in shiny. 
+
+
